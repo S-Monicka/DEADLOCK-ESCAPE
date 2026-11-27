@@ -1,1 +1,0 @@
-Training simulation source code
