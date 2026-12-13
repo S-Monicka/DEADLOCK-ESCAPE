@@ -1,14 +1,16 @@
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from simulation.opening_and_concepts import show_opening_and_concepts
 from simulation.algorithm_lesson import show_algorithm_lesson
+from survival_game.survival_ui import show_survival_ui
 
 
 # ============================================================
 # DEADLOCK ESCAPE
 # MAIN APPLICATION
-# Opening -> Space Door Transition -> Algorithm Lesson
+# Opening -> Space Door -> Algorithm Lesson -> Survival Mission
 # ============================================================
 
 
@@ -273,8 +275,6 @@ show_opening_and_concepts()
 # 4. SPACE DOOR TRANSITION
 # ------------------------------------------------------------
 
-import streamlit.components.v1 as components
-
 door_html = """
 <!DOCTYPE html>
 <html>
@@ -462,6 +462,7 @@ components.html(
     scrolling=False
 )
 
+
 # ------------------------------------------------------------
 # 5. ALGORITHM LESSON
 # ------------------------------------------------------------
@@ -470,6 +471,12 @@ show_algorithm_lesson()
 
 
 # ------------------------------------------------------------
-# END OF MAIN APPLICATION
+# 6. SURVIVAL MISSION
 # ------------------------------------------------------------
 
+show_survival_ui()
+
+
+# ------------------------------------------------------------
+# END OF MAIN APPLICATION
+# ------------------------------------------------------------
