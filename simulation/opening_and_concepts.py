@@ -7,6 +7,7 @@ import json
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKGROUND_DIR = PROJECT_ROOT / "assets" / "backgrounds"
+SOUNDS_DIR = PROJECT_ROOT / "assets" / "sounds"
 
 
 def load_image(filename):
@@ -18,6 +19,19 @@ def load_image(filename):
     try:
         encoded = base64.b64encode(path.read_bytes()).decode("utf-8")
         return f"data:image/png;base64,{encoded}"
+    except Exception:
+        return ""
+
+
+def load_audio(filename):
+    path = SOUNDS_DIR / filename
+
+    if not path.exists():
+        return ""
+
+    try:
+        encoded = base64.b64encode(path.read_bytes()).decode("utf-8")
+        return f"data:audio/mpeg;base64,{encoded}"
     except Exception:
         return ""
 
@@ -233,6 +247,7 @@ def get_scenes():
 
 def build_html(scenes):
     scenes_json = json.dumps(scenes)
+    door_sound = load_audio("door opening and closing.mp3")
 
     html_page = r"""
 <!DOCTYPE html>
@@ -460,6 +475,7 @@ h1 {
     background: #56d5ff;
     box-shadow: 0 0 20px #56d5ff;
 }
+
 
 .brief-grid {
     display: grid;
@@ -959,6 +975,11 @@ h1 {
 
 <body>
 <div id="experience">
+
+    <audio id="doorSound" preload="auto">
+        <source src="__DOOR_SOUND__" type="audio/mpeg">
+    </audio>
+
     <div id="stage">
         <div id="bgOne" class="background-layer active"></div>
         <div id="bgTwo" class="background-layer"></div>
@@ -997,6 +1018,7 @@ const bgTwo = document.getElementById("bgTwo");
 let activeIndex = -1;
 let activeLayer = 1;
 let sceneTimer = null;
+let doorSoundPlayed = false;
 
 const steps = document.getElementById("steps");
 
@@ -1053,6 +1075,23 @@ function showScene(index, immediate = false) {
     const scene = scenes[index];
 
     clearTimeout(sceneTimer);
+
+    // Play the door sound once when the handover scene appears.
+    if (scene.kind === "handover" && !doorSoundPlayed) {
+        const doorSound = document.getElementById("doorSound");
+
+        if (doorSound) {
+            doorSound.currentTime = 0;
+
+            doorSound.play()
+                .then(() => {
+                    doorSoundPlayed = true;
+                })
+                .catch((error) => {
+                    console.log("Door sound could not autoplay:", error);
+                });
+        }
+    }
 
     const updateContent = () => {
         setBackground(scene, immediate);
@@ -1111,8 +1150,9 @@ showScene(0, true);
 </body>
 </html>
 """
-
     html_page = html_page.replace("__SCENES__", scenes_json)
+    html_page = html_page.replace("__DOOR_SOUND__", door_sound)
+
     return html_page
 
 
@@ -1136,9 +1176,13 @@ def show_opening_and_concepts():
             "Some background images were not found: " + ", ".join(missing)
         )
 
+    if not (SOUNDS_DIR / "door opening and closing.mp3").exists():
+        st.warning(
+            "Door sound not found. Check assets/sounds/door opening and closing.mp3"
+        )
+
     page = build_html(scenes)
     components.html(page, height=835, scrolling=False)
-
 
 if __name__ == "__main__":
     st.set_page_config(
