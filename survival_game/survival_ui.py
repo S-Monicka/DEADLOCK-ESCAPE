@@ -5,20 +5,31 @@ import base64
 import time
 import math
 
+from survival_game.process_decisions import handle_process_decision
+
+from survival_game.game_events_results import (
+    create_game_state,
+    start_game,
+    get_time_left,
+    update_game_status,
+    record_process_result,
+    trigger_emergency,
+    evaluate_emergency_request,
+    handle_emergency_decision,
+    complete_mission,
+    show_result_screen,
+    TIME_LIMIT,
+    EMERGENCY_REQUEST
+)
+
 
 # ============================================================
-# DEADLOCK ESCAPE
-# SURVIVAL GAME - USER INTERFACE
-# Emergency / Red Alert Theme
+# DEADLOCK ESCAPE - SURVIVAL UI
 # ============================================================
-
-
-# ------------------------------------------------------------
-# 1. PROJECT PATHS AND GAME DATA
-# ------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 BACKGROUND_DIR = BASE_DIR / "assets" / "backgrounds"
+SOUNDS_DIR = BASE_DIR / "assets" / "sounds"
 
 RESOURCE_NAMES = ["CPU", "Memory", "Devices"]
 
@@ -54,7 +65,112 @@ INITIAL_AVAILABLE = [3, 3, 2]
 
 
 # ------------------------------------------------------------
-# 2. SPACESHIP INTERIOR BACKGROUND
+# SOUND EFFECTS
+# ------------------------------------------------------------
+
+SOUND_FILES = {
+    "correct": SOUNDS_DIR / "correct sound.mp3",
+    "error": SOUNDS_DIR / "error sound.mp3",
+    "crash": SOUNDS_DIR / "crashing sound.mp3"
+}
+
+
+def play_game_sound(sound_type):
+    """Queue a sound so it is not removed by the following Streamlit rerun."""
+
+    if sound_type not in SOUND_FILES:
+        return
+
+    sound_path = SOUND_FILES[sound_type]
+
+    if not sound_path.is_file():
+        st.warning(f"Sound file not found: {sound_path}")
+        return
+
+    st.session_state.pending_game_sound = sound_type
+
+
+def render_pending_game_sound():
+    """Render the queued sound on the next page run."""
+
+    sound_type = st.session_state.get("pending_game_sound")
+
+    if not sound_type:
+        return
+
+    sound_path = SOUND_FILES.get(sound_type)
+    st.session_state.pending_game_sound = None
+
+    if sound_path is None or not sound_path.is_file():
+        return
+
+    try:
+        audio_bytes = sound_path.read_bytes()
+        st.audio(audio_bytes, format="audio/mpeg", autoplay=True)
+    except Exception as error:
+        st.warning(f"Unable to play {sound_type} sound: {error}")
+
+
+# ------------------------------------------------------------
+# 1. RESET MISSION
+# ------------------------------------------------------------
+
+def reset_mission():
+
+    st.session_state.survival_started = False
+
+    st.session_state.survival_available = INITIAL_AVAILABLE.copy()
+
+    st.session_state.survival_allocation = [
+        PROCESS_DATA[pid]["allocation"].copy()
+        for pid in PROCESS_DATA
+    ]
+
+    st.session_state.survival_maximum = [
+        PROCESS_DATA[pid]["maximum"].copy()
+        for pid in PROCESS_DATA
+    ]
+
+    st.session_state.survival_completed = [
+        False, False, False, False, False
+    ]
+
+    st.session_state.survival_selected_process = 0
+
+    st.session_state.survival_time_left = TIME_LIMIT
+    st.session_state.survival_timer_deadline = None
+
+    st.session_state.survival_outcome = None
+    st.session_state.survival_stability = 100
+
+    st.session_state.survival_mission_finished = False
+
+    st.session_state.survival_last_feedback = ""
+    st.session_state.survival_last_feedback_success = False
+
+    st.session_state.survival_emergency_pending = False
+    st.session_state.survival_emergency_triggered = False
+    st.session_state.survival_emergency_resolved = False
+
+    st.session_state.survival_game_state = create_game_state()
+
+    st.session_state.survival_decision_history = []
+    st.session_state.survival_crash_sound_played = False
+    st.session_state.pending_game_sound = None
+
+
+# ------------------------------------------------------------
+# 2. INITIALIZE SESSION
+# ------------------------------------------------------------
+
+def initialize_game_state():
+
+    if "survival_started" not in st.session_state:
+        reset_mission()
+
+
+# ------------------------------------------------------------
+# 3. BACKGROUND IMAGE
 # ------------------------------------------------------------
 
 def load_survival_background():
@@ -75,6 +191,7 @@ def load_survival_background():
 
             try:
                 image_bytes = image_path.read_bytes()
+
                 encoded_image = base64.b64encode(
                     image_bytes
                 ).decode()
@@ -87,68 +204,16 @@ def load_survival_background():
                     else "image/png"
                 )
 
-                return (
-                    f"data:{image_type};base64,{encoded_image}"
-                )
+                return f"data:{image_type};base64,{encoded_image}"
 
             except Exception:
                 pass
 
     return None
 
-# ------------------------------------------------------------
-# 3. INITIALIZE GAME SESSION
-# ------------------------------------------------------------
-
-def initialize_game_state():
-
-    if "survival_started" not in st.session_state:
-        st.session_state.survival_started = False
-
-    if "survival_available" not in st.session_state:
-        st.session_state.survival_available = INITIAL_AVAILABLE.copy()
-
-    if "survival_allocation" not in st.session_state:
-        st.session_state.survival_allocation = [
-            PROCESS_DATA[pid]["allocation"].copy()
-            for pid in PROCESS_DATA
-        ]
-
-    if "survival_maximum" not in st.session_state:
-        st.session_state.survival_maximum = [
-            PROCESS_DATA[pid]["maximum"].copy()
-            for pid in PROCESS_DATA
-        ]
-
-    if "survival_completed" not in st.session_state:
-        st.session_state.survival_completed = [
-            False, False, False, False, False
-        ]
-
-    if "survival_selected_process" not in st.session_state:
-        st.session_state.survival_selected_process = 0
-
-    if "survival_time_left" not in st.session_state:
-        st.session_state.survival_time_left = 420
-
-    if "survival_timer_deadline" not in st.session_state:
-        st.session_state.survival_timer_deadline = None
-
-    if "survival_outcome" not in st.session_state:
-        st.session_state.survival_outcome = None
-
-    if "survival_stability" not in st.session_state:
-        st.session_state.survival_stability = 100
-
-    if "survival_decision_history" not in st.session_state:
-        st.session_state.survival_decision_history = []
-
-    if "survival_mission_finished" not in st.session_state:
-        st.session_state.survival_mission_finished = False
-
 
 # ------------------------------------------------------------
-# 4. EMERGENCY COCKPIT THEME
+# 4. COCKPIT THEME
 # ------------------------------------------------------------
 
 def apply_survival_theme():
@@ -164,8 +229,7 @@ def apply_survival_theme():
                     rgba(35, 5, 15, 0.78)
                 ),
                 url("{background_image}");
-
-            background-size: 110% 110%;
+            background-size: cover;
             background-position: center;
             background-repeat: no-repeat;
             background-attachment: fixed;
@@ -187,93 +251,10 @@ def apply_survival_theme():
         f"""
         <style>
 
-        /* =================================
-           SPACESHIP COCKPIT BACKGROUND
-        ================================= */
-
         .stApp {{
             {background_style}
             color: #F2F5FA;
-            animation: cockpitMovement 30s ease-in-out infinite alternate;
         }}
-
-        @keyframes cockpitMovement {{
-            0% {{
-                background-position: 48% 48%;
-            }}
-            100% {{
-                background-position: 53% 52%;
-            }}
-        }}
-
-        /* =================================
-           RED EMERGENCY LIGHT EFFECT
-        ================================= */
-
-        .stApp::before {{
-            content: "";
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 0;
-
-            background:
-                radial-gradient(
-                    ellipse at 10% 20%,
-                    rgba(255, 25, 50, 0.15),
-                    transparent 35%
-                ),
-                radial-gradient(
-                    ellipse at 90% 80%,
-                    rgba(255, 20, 45, 0.12),
-                    transparent 35%
-                );
-
-            animation: emergencyPulse 5s ease-in-out infinite alternate;
-        }}
-
-        @keyframes emergencyPulse {{
-            0% {{
-                opacity: 0.35;
-            }}
-            100% {{
-                opacity: 0.85;
-            }}
-        }}
-
-        /* =================================
-           MOVING COCKPIT SCAN LINE
-        ================================= */
-
-        .stApp::after {{
-            content: "";
-            position: fixed;
-            top: -20%;
-            left: 0;
-            width: 100%;
-            height: 2px;
-
-            background: rgba(255, 65, 85, 0.18);
-            box-shadow: 0 0 15px rgba(255, 50, 70, 0.25);
-
-            pointer-events: none;
-            z-index: 1;
-
-            animation: scanMovement 12s linear infinite;
-        }}
-
-        @keyframes scanMovement {{
-            0% {{
-                top: -10%;
-            }}
-            100% {{
-                top: 110%;
-            }}
-        }}
-
-        /* =================================
-           STREAMLIT CONTENT
-        ================================= */
 
         [data-testid="stHeader"] {{
             background: transparent;
@@ -291,10 +272,6 @@ def apply_survival_theme():
             max-width: 1500px;
         }}
 
-        /* =================================
-           HEADINGS
-        ================================= */
-
         h1, h2, h3, h4 {{
             color: #F5F7FA !important;
         }}
@@ -303,26 +280,17 @@ def apply_survival_theme():
             color: #E7EAF0;
         }}
 
-        /* =================================
-           MISSION TITLE
-        ================================= */
-
         .mission-title {{
             text-align: center;
             padding: 25px 15px;
             border: 1px solid #FF4655;
             border-radius: 15px;
-
             background: linear-gradient(
                 135deg,
                 rgba(75, 12, 25, 0.94),
                 rgba(20, 25, 42, 0.94)
             );
-
-            box-shadow:
-                0 0 18px rgba(255, 55, 75, 0.30),
-                inset 0 0 18px rgba(255, 55, 75, 0.08);
-
+            box-shadow: 0 0 18px rgba(255, 55, 75, 0.30);
             margin-bottom: 20px;
         }}
 
@@ -330,20 +298,13 @@ def apply_survival_theme():
             color: #FF5968 !important;
             letter-spacing: 3px;
             font-size: 38px;
-            margin-bottom: 5px;
-            text-shadow: 0 0 15px rgba(255, 55, 75, 0.45);
         }}
 
         .mission-title p {{
             color: #D6DCE8;
             letter-spacing: 2px;
             font-size: 13px;
-            margin-bottom: 0;
         }}
-
-        /* =================================
-           EMERGENCY ALERT
-        ================================= */
 
         .alert-panel {{
             background: rgba(70, 12, 25, 0.88);
@@ -351,18 +312,12 @@ def apply_survival_theme():
             border-left: 6px solid #FF4655;
             padding: 18px;
             border-radius: 10px;
-            box-shadow: 0 0 15px rgba(255, 50, 70, 0.15);
             margin: 12px 0 20px 0;
         }}
 
         .alert-panel h3 {{
             color: #FF5968 !important;
-            margin-top: 0;
         }}
-
-        /* =================================
-           STATUS PANELS
-        ================================= */
 
         .status-panel {{
             background: rgba(20, 30, 48, 0.94);
@@ -371,29 +326,17 @@ def apply_survival_theme():
             padding: 20px;
             text-align: center;
             min-height: 145px;
-            box-shadow: 0 0 12px rgba(255, 50, 70, 0.10);
         }}
 
         .status-panel h4 {{
             color: #FF6876 !important;
             font-size: 15px;
-            letter-spacing: 1px;
         }}
 
         .status-panel h1 {{
             color: #FFFFFF !important;
             font-size: 38px;
-            margin: 8px 0;
         }}
-
-        .status-panel p {{
-            color: #C6CBD5;
-            font-size: 13px;
-        }}
-
-        /* =================================
-           RESOURCE PANELS
-        ================================= */
 
         .resource-panel {{
             background: rgba(18, 35, 54, 0.96);
@@ -401,7 +344,6 @@ def apply_survival_theme():
             border-radius: 12px;
             padding: 18px 8px;
             text-align: center;
-            box-shadow: 0 0 12px rgba(255, 50, 70, 0.12);
         }}
 
         .resource-panel h3 {{
@@ -414,28 +356,17 @@ def apply_survival_theme():
             font-size: 35px;
         }}
 
-        .resource-panel p {{
-            color: #C6CBD5;
-            font-size: 12px;
-        }}
-
-        /* =================================
-           PROCESS CARDS
-        ================================= */
-
         .process-card {{
             background: linear-gradient(
                 145deg,
                 rgba(24, 35, 55, 0.98),
                 rgba(55, 20, 34, 0.96)
             );
-
             border: 1px solid #D94A5A;
             border-radius: 12px;
             padding: 14px 6px;
             text-align: center;
             min-height: 150px;
-            box-shadow: 0 0 10px rgba(255, 50, 70, 0.10);
         }}
 
         .process-card h2 {{
@@ -449,38 +380,18 @@ def apply_survival_theme():
             font-weight: bold;
         }}
 
-        .process-card .process-status {{
-            font-size: 11px;
-            letter-spacing: 0.5px;
-        }}
-
-        /* =================================
-           BUTTONS
-        ================================= */
-
         div.stButton > button {{
-            background: linear-gradient(
-                135deg,
-                #A91F35,
-                #E13D50
-            );
-
+            background: linear-gradient(135deg, #A91F35, #E13D50);
             color: white;
             border: 1px solid #FF6876;
             border-radius: 9px;
             font-weight: bold;
             width: 100%;
             min-height: 42px;
-            transition: 0.2s ease;
         }}
 
         div.stButton > button:hover {{
-            background: linear-gradient(
-                135deg,
-                #D42A43,
-                #FF5968
-            );
-
+            background: linear-gradient(135deg, #D42A43, #FF5968);
             color: white;
             border: 1px solid #FF8993;
             box-shadow: 0 0 12px rgba(255, 60, 80, 0.35);
@@ -496,21 +407,14 @@ def apply_survival_theme():
             border-color: rgba(255, 85, 100, 0.35);
         }}
 
-        [data-testid="stMetricLabel"] p {{
-            color: #F1DCE0 !important;
-        }}
-
-        [data-testid="stMetricValue"] {{
-            color: #FF6876 !important;
-        }}
-
         </style>
         """,
         unsafe_allow_html=True
     )
 
+
 # ------------------------------------------------------------
-# 5. REUSABLE MISSION TITLE
+# 5. TITLE
 # ------------------------------------------------------------
 
 def show_mission_title():
@@ -534,16 +438,19 @@ def show_mission_briefing():
 
     show_mission_title()
 
-    # Keep all briefing text inside explicit HTML paragraph elements.
-    # This prevents Streamlit's Markdown parser from displaying the HTML
-    # tags or interpreting the alert content as a code-like block.
+    # Play the spaceship crash sound at the opening Emergency Alert screen.
+    # The sound is played once per page render while the briefing is displayed.
+    if not st.session_state.get("survival_crash_sound_played", False):
+        play_game_sound("crash")
+        st.session_state.survival_crash_sound_played = True
+
     st.markdown(
         """
         <div class="alert-panel">
             <h3>⚠️ CRITICAL EMERGENCY ALERT</h3>
             <p>A severe disturbance has damaged your spaceship.</p>
             <p>Five critical systems are no longer functioning properly.</p>
-            <p>Resource availability is limited. An incorrect decision could cause a complete system failure.</p>
+            <p>Resource availability is limited.</p>
             <p><strong>COMMANDER, THE SHIP NEEDS YOU.</strong></p>
         </div>
         """,
@@ -563,12 +470,10 @@ def show_mission_briefing():
 
     with col2:
         st.markdown("""
-        - 🚨 Respond correctly to the emergency request.
+        - 🚨 Respond to the emergency resource request.
         - ❤️ Maintain ship stability.
         - 🚀 Restore all five systems before time runs out.
         """)
-
-    st.markdown("---")
 
     st.warning(
         "WARNING: Resource allocation decisions directly affect "
@@ -577,38 +482,51 @@ def show_mission_briefing():
 
     if st.button("🚀 START SURVIVAL MISSION", key="start_survival"):
 
-        # Start the seven-minute countdown only after this button is clicked.
+        reset_mission()
+
         st.session_state.survival_started = True
-        st.session_state.survival_time_left = 7 * 60
-        st.session_state.survival_timer_deadline = time.monotonic() + (7 * 60)
-        st.session_state.survival_mission_finished = False
-        st.session_state.survival_outcome = None
+
+        game_state = st.session_state.survival_game_state
+        start_game(game_state)
+
+        st.session_state.survival_timer_deadline = (
+            time.monotonic() + TIME_LIMIT
+        )
+
         st.rerun()
 
 
 # ------------------------------------------------------------
-# 7. SHIP STATUS
+# 7. TIMER AND SHIP STATUS
 # ------------------------------------------------------------
 
 @st.fragment(run_every="1s")
 def show_ship_status():
 
-    # The deadline-based calculation prevents the timer from drifting when
-    # Streamlit reruns after Inspect, Execute, or other button interactions.
     if (
         st.session_state.survival_started
         and not st.session_state.survival_mission_finished
     ):
+
         deadline = st.session_state.survival_timer_deadline
 
         if deadline is not None:
-            remaining = max(0, math.ceil(deadline - time.monotonic()))
+
+            remaining = max(
+                0,
+                math.ceil(deadline - time.monotonic())
+            )
+
             st.session_state.survival_time_left = remaining
 
             if remaining <= 0:
-                st.session_state.survival_time_left = 0
+
                 st.session_state.survival_mission_finished = True
                 st.session_state.survival_outcome = "time_up"
+
+                game_state = st.session_state.survival_game_state
+                game_state["status"] = "FAILED"
+
                 st.rerun()
 
     st.subheader("🛰️ SHIP STATUS")
@@ -659,7 +577,7 @@ def show_ship_status():
 
 
 # ------------------------------------------------------------
-# 8. AVAILABLE RESOURCES
+# 8. RESOURCE INVENTORY
 # ------------------------------------------------------------
 
 def show_resource_inventory():
@@ -709,12 +627,10 @@ def show_process_cards():
         with column:
 
             if completed[i]:
-
                 status = "🟢 COMPLETED"
                 status_color = "#7CFFB2"
 
             elif i == selected_process:
-
                 status = "🔴 SELECTED"
                 status_color = "#FF6876"
 
@@ -728,10 +644,7 @@ def show_process_cards():
                 <div class="process-card">
                     <h2>{pid}</h2>
                     <p>{process_name}</p>
-                    <p class="process-status"
-                       style="color:{status_color};">
-                        {status}
-                    </p>
+                    <p style="color:{status_color};">{status}</p>
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -740,7 +653,11 @@ def show_process_cards():
             if st.button(
                 "🔍 INSPECT",
                 key=f"inspect_{pid}",
-                disabled=completed[i]
+                disabled=(
+                    completed[i]
+                    or st.session_state.survival_emergency_pending
+                    or st.session_state.survival_mission_finished
+                )
             ):
 
                 st.session_state.survival_selected_process = i
@@ -793,24 +710,232 @@ def show_process_details():
         st.subheader("⚡ Need")
         st.code(str(need))
 
-    st.caption(
-        "Resource order: CPU, Memory, Devices"
-    )
+    st.caption("Resource order: CPU, Memory, Devices")
 
     if st.session_state.survival_completed[selected]:
-
         st.success("This system has already been restored.")
 
     else:
-
         st.info(
-            "Check whether the system's remaining Need can be "
-            "satisfied by the currently Available resources."
+            "Inspect the resource requirements and allocate resources "
+            "only when the process can complete safely."
         )
 
 
 # ------------------------------------------------------------
-# 11. MISSION CONTROL
+# 11. PROCESS SAFETY EVALUATION
+# ------------------------------------------------------------
+
+def is_process_safe_to_accept(
+    process_id,
+    available,
+    allocation,
+    maximum,
+    completed
+):
+
+    if process_id < 0 or process_id >= len(allocation):
+        return False
+
+    if completed[process_id]:
+        return False
+
+    need = [
+        maximum[process_id][j] - allocation[process_id][j]
+        for j in range(len(available))
+    ]
+
+    # The selected process must have enough resources to complete.
+    if any(
+        need[j] > available[j]
+        for j in range(len(available))
+    ):
+        return False
+
+    # Use temporary copies for the safety check.
+    work = available.copy()
+    finished = completed.copy()
+
+    # Complete the selected process and release its allocation.
+    for j in range(len(work)):
+        work[j] += allocation[process_id][j]
+
+    finished[process_id] = True
+
+    # Check whether all remaining processes can finish.
+    while not all(finished):
+
+        found = False
+
+        for i in range(len(allocation)):
+
+            if finished[i]:
+                continue
+
+            process_need = [
+                maximum[i][j] - allocation[i][j]
+                for j in range(len(work))
+            ]
+
+            can_finish = all(
+                process_need[j] <= work[j]
+                for j in range(len(work))
+            )
+
+            if can_finish:
+
+                for j in range(len(work)):
+                    work[j] += allocation[i][j]
+
+                finished[i] = True
+                found = True
+
+        if not found:
+            return False
+
+    return True
+
+
+# ------------------------------------------------------------
+# 12. EMERGENCY EVENT UI
+# ------------------------------------------------------------
+
+def show_emergency_event():
+
+    st.markdown("---")
+
+    st.markdown(
+        """
+        <div class="alert-panel">
+            <h3>🚨 EMERGENCY RESOURCE REQUEST</h3>
+            <p>
+                Navigation (P0) is requesting additional resources.
+                Evaluate the current resource situation before responding.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.write("**Process:** P0 — Navigation")
+    st.write(f"**Emergency Request:** {EMERGENCY_REQUEST}")
+    st.write("**Resource Order:** CPU, Memory, Devices")
+
+    # Display the latest Available values.
+    # These values are read directly from the updated game state.
+    st.markdown("---")
+    st.subheader("📦 CURRENT AVAILABLE RESOURCES")
+
+    show_resource_inventory()
+
+    available = st.session_state.survival_available
+    allocation = st.session_state.survival_allocation
+    maximum = st.session_state.survival_maximum
+    completed = st.session_state.survival_completed
+
+    # Internal safety check only.
+    # The Safety Evaluation section is intentionally not displayed.
+    request_is_safe, safe_sequence = evaluate_emergency_request(
+        available,
+        allocation,
+        maximum,
+        completed
+    )
+
+    st.markdown("---")
+
+    st.warning(
+        "Commander: Choose whether to approve or reject "
+        "the emergency resource request."
+    )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        accept_clicked = st.button(
+            "✅ ACCEPT EMERGENCY REQUEST",
+            key="accept_emergency",
+            use_container_width=True
+        )
+
+    with col2:
+
+        reject_clicked = st.button(
+            "❌ REJECT EMERGENCY REQUEST",
+            key="reject_emergency",
+            use_container_width=True
+        )
+
+    if accept_clicked:
+
+        game_state = st.session_state.survival_game_state
+
+        handle_emergency_decision(
+            game_state,
+            "ACCEPT",
+            request_is_safe
+        )
+
+        st.session_state.survival_emergency_pending = False
+        st.session_state.survival_emergency_resolved = True
+
+        st.session_state.survival_stability = (
+            game_state["stability"]
+        )
+
+        if game_state["status"] == "FAILED":
+
+            st.session_state.survival_mission_finished = True
+            st.session_state.survival_outcome = "critical_failure"
+
+        else:
+
+            st.session_state.survival_last_feedback = (
+                "EMERGENCY REQUEST ACCEPTED — "
+                "The request was evaluated successfully."
+            )
+
+            st.session_state.survival_last_feedback_success = True
+
+        st.rerun()
+
+    if reject_clicked:
+
+        game_state = st.session_state.survival_game_state
+
+        handle_emergency_decision(
+            game_state,
+            "REJECT",
+            request_is_safe
+        )
+
+        st.session_state.survival_emergency_pending = False
+        st.session_state.survival_emergency_resolved = True
+
+        st.session_state.survival_stability = (
+            game_state["stability"]
+        )
+
+        if game_state["status"] == "FAILED":
+
+            st.session_state.survival_mission_finished = True
+            st.session_state.survival_outcome = "failed"
+
+        else:
+
+            st.session_state.survival_last_feedback = (
+                "EMERGENCY REQUEST REJECTED — "
+                "The decision has been recorded."
+            )
+
+            st.session_state.survival_last_feedback_success = True
+
+        st.rerun()
+
+
+# ------------------------------------------------------------
+# 13. MISSION CONTROL
 # ------------------------------------------------------------
 
 def show_mission_control():
@@ -827,49 +952,196 @@ def show_mission_control():
         <div class="alert-panel">
             <h3>⚡ MISSION CONTROL</h3>
             <p>
-                Commander, review your selected system and
-                decide whether it is ready for execution.
+                Commander, allocate the required resources
+                to restore the selected spaceship system.
             </p>
         </div>
         """,
         unsafe_allow_html=True
     )
 
-    st.write(
-        f"**Selected System:** {pid} — {process_name}"
+    st.write(f"**Selected System:** {pid} — {process_name}")
+
+    disabled = (
+        st.session_state.survival_completed[selected]
+        or st.session_state.survival_mission_finished
+        or st.session_state.survival_emergency_pending
     )
 
-    execute_clicked = st.button(
-        "🚀 EXECUTE SELECTED PROCESS",
-        key="execute_survival_process",
-        disabled=(
-            st.session_state.survival_completed[selected]
-            or st.session_state.survival_mission_finished
-        )
+    allocate_clicked = st.button(
+        "⚙️ ALLOCATE RESOURCE",
+        key="allocate_survival_process",
+        disabled=disabled,
+        use_container_width=True
     )
 
-    return execute_clicked
+    if allocate_clicked:
+        return True
+
+    return False
 
 
 # ------------------------------------------------------------
-# 12. MAIN SURVIVAL UI FUNCTION
+# 14. PROCESS DECISION INTEGRATION
+# ------------------------------------------------------------
+
+def execute_selected_process():
+
+    selected_process = st.session_state.survival_selected_process
+
+    pid = f"P{selected_process}"
+    process_name = PROCESS_DATA[pid]["name"]
+
+    available = st.session_state.survival_available
+    allocation = st.session_state.survival_allocation
+    maximum = st.session_state.survival_maximum
+    completed = st.session_state.survival_completed
+
+    game_state = st.session_state.survival_game_state
+
+    # Determine whether this process can safely execute.
+    process_is_safe = is_process_safe_to_accept(
+        selected_process,
+        available,
+        allocation,
+        maximum,
+        completed
+    )
+
+    # An unsafe allocation is an incorrect decision.
+    if not process_is_safe:
+
+        play_game_sound("error")
+
+        record_process_result(
+            game_state,
+            process_name,
+            False
+        )
+
+        st.session_state.survival_last_feedback = (
+            f"INCORRECT ALLOCATION — {pid} cannot safely execute. "
+            "Penalty: -25 points, -5 stability and -10 seconds."
+        )
+
+        st.session_state.survival_last_feedback_success = False
+
+        st.session_state.survival_stability = game_state["stability"]
+
+        # Synchronize the visible countdown with the penalty.
+        if st.session_state.survival_timer_deadline is not None:
+            st.session_state.survival_timer_deadline -= 10
+
+        if game_state["status"] == "FAILED":
+
+            st.session_state.survival_mission_finished = True
+            st.session_state.survival_outcome = "failed"
+
+        return
+
+    # Correct process decision.
+    record_process_result(
+        game_state,
+        process_name,
+        True
+    )
+
+    st.session_state.survival_stability = game_state["stability"]
+
+    # Execute the process through the existing process module.
+    success, new_available, new_allocation, new_completed, message = (
+        handle_process_decision(
+            selected_process,
+            available,
+            allocation,
+            maximum,
+            completed
+        )
+    )
+
+    if not success:
+
+        st.session_state.survival_last_feedback = (
+            "The system could not complete the requested operation."
+        )
+
+        st.session_state.survival_last_feedback_success = False
+
+        return
+
+    # Play the success sound only after the process has executed successfully.
+    play_game_sound("correct")
+
+    # Update the actual game state only after successful execution.
+    st.session_state.survival_available = new_available
+    st.session_state.survival_allocation = new_allocation
+    st.session_state.survival_completed = new_completed
+
+    st.session_state.survival_last_feedback = (
+        f"CORRECT ALLOCATION — {pid} ({process_name}) "
+        "has been restored. Allocated resources have been released. "
+        "+100 POINTS"
+    )
+
+    st.session_state.survival_last_feedback_success = True
+
+    # Trigger the emergency only once after P1 or P3 completes.
+    if pid in ("P1", "P3"):
+
+        if not st.session_state.survival_emergency_triggered:
+
+            trigger_emergency(game_state)
+
+            st.session_state.survival_emergency_triggered = True
+            st.session_state.survival_emergency_pending = True
+
+    # Complete the mission after all five processes finish.
+    if all(new_completed):
+
+        complete_mission(game_state)
+
+        st.session_state.survival_mission_finished = True
+        st.session_state.survival_outcome = "success"
+        st.session_state.survival_timer_deadline = None
+
+
+# ------------------------------------------------------------
+# 15. RESTART BUTTON
+# ------------------------------------------------------------
+
+def show_restart_button():
+
+    st.markdown("---")
+
+    if st.button(
+        "🔄 RESTART MISSION",
+        key="restart_survival_mission"
+    ):
+
+        reset_mission()
+        st.rerun()
+
+
+# ------------------------------------------------------------
+# 16. MAIN SURVIVAL UI
 # ------------------------------------------------------------
 
 def show_survival_ui():
 
     initialize_game_state()
     apply_survival_theme()
+    render_pending_game_sound()
 
+    # Mission has not started.
     if not st.session_state.survival_started:
 
         show_mission_briefing()
+        render_pending_game_sound()
 
         return {
-            "started": st.session_state.survival_started,
-            "selected_process": None,
-            "execute_clicked": False,
-            "mission_finished": st.session_state.survival_mission_finished,
-            "outcome": st.session_state.survival_outcome
+            "started": False,
+            "mission_finished": False,
+            "outcome": None
         }
 
     show_mission_title()
@@ -889,38 +1161,88 @@ def show_survival_ui():
 
     show_ship_status()
 
+    # Mission already finished.
     if st.session_state.survival_mission_finished:
-        if st.session_state.survival_outcome == "time_up":
-            st.error(
-                "⏰ TIME EXPIRED — The seven-minute mission window has ended. "
-                "The spaceship could not be fully restored."
+
+        if st.session_state.survival_outcome == "success":
+
+            st.success(
+                "🚀 MISSION CLEARED — All five spaceship systems "
+                "have been restored successfully!"
             )
+
+        elif st.session_state.survival_outcome == "time_up":
+
+            st.error(
+                "⏰ TIME EXPIRED — The spaceship could not be restored "
+                "within the mission time."
+            )
+
+        elif st.session_state.survival_outcome == "critical_failure":
+
+            st.error(
+                "🚨 CRITICAL FAILURE — An unsafe emergency request "
+                "was approved. The spaceship has been lost."
+            )
+
         else:
-            st.warning("This mission has already ended.")
+
+            st.error(
+                "🚨 MISSION FAILED — Ship stability reached zero, "
+                "the third mistake was made, or the mission failed."
+            )
+
+        show_result_screen(st.session_state.survival_game_state)
+        show_restart_button()
 
         return {
-            "started": st.session_state.survival_started,
-            "selected_process": st.session_state.survival_selected_process,
-            "execute_clicked": False,
+            "started": True,
             "mission_finished": True,
             "outcome": st.session_state.survival_outcome
         }
 
-    st.markdown("---")
+    # Check game status.
+    game_state = st.session_state.survival_game_state
 
-    show_resource_inventory()
+    update_game_status(game_state)
+
+    if game_state["status"] == "FAILED":
+
+        st.session_state.survival_mission_finished = True
+        st.session_state.survival_outcome = "failed"
+        st.rerun()
 
     st.markdown("---")
 
     show_process_cards()
 
-    st.markdown("---")
+    # Emergency must be resolved before normal process execution.
+    if st.session_state.survival_emergency_pending:
 
-    show_process_details()
+        show_emergency_event()
 
-    st.markdown("---")
+    else:
 
-    execute_clicked = show_mission_control()
+        show_resource_inventory()
+
+        show_process_details()
+
+        st.markdown("---")
+
+        allocate_clicked = show_mission_control()
+
+        if allocate_clicked:
+
+            execute_selected_process()
+            st.rerun()
+
+    # Latest decision feedback.
+    if st.session_state.survival_last_feedback:
+
+        if st.session_state.survival_last_feedback_success:
+            st.success(st.session_state.survival_last_feedback)
+        else:
+            st.warning(st.session_state.survival_last_feedback)
 
     st.markdown("---")
 
@@ -930,16 +1252,15 @@ def show_survival_ui():
     )
 
     return {
-        "started": st.session_state.survival_started,
+        "started": True,
         "selected_process": st.session_state.survival_selected_process,
-        "execute_clicked": execute_clicked,
         "mission_finished": st.session_state.survival_mission_finished,
         "outcome": st.session_state.survival_outcome
     }
 
 
 # ------------------------------------------------------------
-# 13. DIRECT TESTING
+# 17. DIRECT TESTING
 # ------------------------------------------------------------
 
 if __name__ == "__main__":
