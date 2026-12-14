@@ -51,6 +51,10 @@ EXECUTION_ORDER = [1, 2, 3, 4, 0]
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BACKGROUND_DIR = PROJECT_ROOT / "assets" / "backgrounds"
 
+# CRASH SOUND
+SOUND_DIR = PROJECT_ROOT / "assets" / "sounds"
+CRASH_SOUND_PATH = SOUND_DIR / "crashing sound.mp3"
+
 
 # ------------------------------------------------------------
 # 2. BANKER'S ALGORITHM CALCULATIONS
@@ -901,6 +905,20 @@ def build_scenes():
 def build_html(scenes):
 
     scenes_json = json.dumps(scenes)
+
+    # LOAD CRASH SOUND AND CONVERT IT TO BASE64
+    crash_sound_data = ""
+
+    if CRASH_SOUND_PATH.exists():
+        try:
+            crash_sound_data = (
+                "data:audio/mpeg;base64,"
+                + base64.b64encode(
+                    CRASH_SOUND_PATH.read_bytes()
+                ).decode("utf-8")
+            )
+        except Exception:
+            crash_sound_data = ""
 
     page = r"""
 <!DOCTYPE html>
@@ -2239,6 +2257,11 @@ let sceneTimer = null;
 let scrollFrame = null;
 let emergencyTimers = [];
 
+// CRASH SOUND DATA
+const crashSoundUrl = "__CRASH_SOUND__";
+
+let crashAudio = null;
+
 
 scenes.forEach(() => {
     const step = document.createElement("div");
@@ -2303,6 +2326,25 @@ function clearEmergencyTimers() {
 function startEmergencySequence(index) {
 
     clearEmergencyTimers();
+
+    // PLAY CRASH SOUND WHEN EMERGENCY ALERT APPEARS
+
+    if (crashAudio) {
+        crashAudio.pause();
+        crashAudio.currentTime = 0;
+    }
+
+    if (crashSoundUrl) {
+        crashAudio = new Audio(crashSoundUrl);
+        crashAudio.volume = 1.0;
+
+        crashAudio.play().catch(error => {
+            console.warn(
+                "Crash sound playback was blocked:",
+                error
+            );
+        });
+    }
 
     stage.classList.remove(
         "emergency-mode",
@@ -2520,7 +2562,11 @@ showScene(0, true);
 </html>
 """
 
-    return page.replace("__SCENES__", scenes_json)
+    return (
+        page
+        .replace("__SCENES__", scenes_json)
+        .replace("__CRASH_SOUND__", crash_sound_data)
+    )
 
 
 # ------------------------------------------------------------
